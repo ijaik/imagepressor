@@ -137,6 +137,20 @@ export function createVP8X(
     data,
   };
 }
+const EXIF_PREFIX = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
+const ICC_PREFIX = [
+  0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00,
+];
+function hasBytes(
+  data: Uint8Array,
+  offset: number,
+  prefix: readonly number[],
+): boolean {
+  if (data.length < offset + prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++)
+    if (data[offset + i] !== prefix[i]) return false;
+  return true;
+}
 /**
  * Strips JPEG APP1 markers and "Exif\0\0" identifiers, ensuring the EXIF payload
  * begins directly with a valid TIFF header (II or MM) as required by the WebP specification.
@@ -147,16 +161,7 @@ export function normalizeExif(exif: Uint8Array): Uint8Array {
   // If passed a full JPEG APP1 segment (0xFFE1 + 2 bytes length)
   if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe1)
     data = data.subarray(4);
-  // Remove JPEG "Exif\0\0" identifier if present
-  const hasExifPrefix =
-    data.length >= 6 &&
-    data[0] === 0x45 &&
-    data[1] === 0x78 &&
-    data[2] === 0x69 &&
-    data[3] === 0x66 &&
-    data[4] === 0x00 &&
-    data[5] === 0x00;
-  const result = hasExifPrefix ? data.subarray(6) : data;
+  const result = hasBytes(data, 0, EXIF_PREFIX) ? data.subarray(6) : data;
   if (result.length < 8) throw new Error("Invalid EXIF TIFF header");
   const littleEndian = result[0] === 0x49 && result[1] === 0x49;
   const bigEndian = result[0] === 0x4d && result[1] === 0x4d;
@@ -176,21 +181,7 @@ export function normalizeIcc(icc: Uint8Array): Uint8Array {
   if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe2)
     data = data.subarray(4);
   // 'ICC_PROFILE\0' (12 bytes) + seq (1) + count (1) = 14 bytes
-  if (
-    data.length >= 14 &&
-    data[0] === 0x49 && // 'I'
-    data[1] === 0x43 && // 'C'
-    data[2] === 0x43 && // 'C'
-    data[3] === 0x5f && // '_'
-    data[4] === 0x50 && // 'P'
-    data[5] === 0x52 && // 'R'
-    data[6] === 0x4f && // 'O'
-    data[7] === 0x46 && // 'F'
-    data[8] === 0x49 && // 'I'
-    data[9] === 0x4c && // 'L'
-    data[10] === 0x45 && // 'E'
-    data[11] === 0x00
-  )
+  if (data.length >= 14 && hasBytes(data, 0, ICC_PREFIX))
     return data.subarray(14);
   return data;
 }
@@ -268,19 +259,41 @@ export async function spliceWebpMetadata(
   height?: number,
 ): Promise<Blob> {
   let rawExif: Uint8Array | undefined;
-  let rawIcc: Uint8Array | undefined;
+  const iccChunks: Uint8Array[] = [];
   for (const seg of metadataSegments) {
-    if (seg.length >= 14 && seg[0] === 0xff && seg[1] === 0xe1) rawExif = seg;
-    else if (seg.length >= 18 && seg[0] === 0xff && seg[1] === 0xe2)
-      rawIcc = seg;
+    if (
+      !rawExif &&
+      seg.length >= 14 &&
+      seg[0] === 0xff &&
+      seg[1] === 0xe1 &&
+      hasBytes(seg, 4, EXIF_PREFIX)
+    )
+      rawExif = seg;
+    else if (
+      seg.length >= 18 &&
+      seg[0] === 0xff &&
+      seg[1] === 0xe2 &&
+      hasBytes(seg, 4, ICC_PREFIX)
+    )
+      iccChunks.push(seg);
+  }
+  let rawIcc: Uint8Array | undefined;
+  if (iccChunks.length === 1) rawIcc = iccChunks[0];
+  else if (iccChunks.length > 1) {
+    const ordered = iccChunks.toSorted((a, b) => a[16] - b[16]);
+    const totalLen = ordered.reduce((sum, s) => sum + (s.length - 18), 0);
+    const merged = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const s of ordered) {
+      merged.set(s.subarray(18), pos);
+      pos += s.length - 18;
+    }
+    rawIcc = merged;
   }
   if (!rawExif && !rawIcc) return webpBlob;
   const webpBytes = new Uint8Array(await webpBlob.arrayBuffer());
   const resultBytes = insertWebPExif(webpBytes, rawExif, rawIcc, width, height);
-  return new Blob(
-    [resultBytes.buffer.slice(0, resultBytes.byteLength) as ArrayBuffer],
-    {
-      type: "image/webp",
-    },
-  );
+  return new Blob([resultBytes.buffer as ArrayBuffer], {
+    type: "image/webp",
+  });
 }

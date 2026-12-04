@@ -115,7 +115,7 @@ progress:indeterminate {
 input[type="range"] {
   appearance: none;
   inline-size: 100%;
-  block-size: 1.25rem;
+  block-size: 1.5rem;
   background-color: transparent;
   cursor: pointer;
 }
@@ -164,14 +164,6 @@ input[type="range"]::-moz-range-thumb {
   background-size: 18px 18px;
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
   /* Slow the indeterminate sweep rather than freezing it; a stopped frame
      leaves a zero-width fill in Chromium. */
   progress {

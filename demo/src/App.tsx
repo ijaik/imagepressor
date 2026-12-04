@@ -83,6 +83,7 @@ export default function App() {
   const [progressState, setProgressState] =
     useState<CompressionProgressState>(IDLE_PROGRESS);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
@@ -109,6 +110,12 @@ export default function App() {
       ref.current = null;
     }
   };
+  const nextFetchSignal = useCallback(() => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    return controller.signal;
+  }, []);
   const revokeUrl = useCallback((url: string) => {
     if (objectUrlsRef.current.delete(url)) URL.revokeObjectURL(url);
   }, []);
@@ -200,23 +207,27 @@ export default function App() {
         if (!isCurrentRun()) return;
         const previewUrl = trackUrl(URL.createObjectURL(compressedResult));
         const isOriginalPreserved = compressedResult === fileDetails.file;
+        const outMime = isOriginalPreserved
+          ? fileDetails.mimeType
+          : compressedResult.type || opts.mimeType || "image/jpeg";
+        const ext =
+          outMime === "image/webp"
+            ? "webp"
+            : outMime === "image/png"
+              ? "png"
+              : "jpg";
         const outName = isOriginalPreserved
           ? fileDetails.name
           : fileDetails.file instanceof File
-            ? fileDetails.file.name.replace(/\.[^/.]+$/, "") +
-              (opts.mimeType === "image/webp" ? ".webp" : ".jpg")
-            : opts.mimeType === "image/webp"
-              ? "compressed.webp"
-              : "compressed.jpg";
+            ? `${fileDetails.file.name.replace(/\.[^/.]+$/, "") || "photo"}.${ext}`
+            : `compressed.${ext}`;
         const outDetails: ImageFileDetails = {
           file: compressedResult,
           name: outName,
           size: compressedResult.size,
           width: dims.width,
           height: dims.height,
-          mimeType: isOriginalPreserved
-            ? fileDetails.mimeType
-            : compressedResult.type || opts.mimeType || "image/jpeg",
+          mimeType: outMime,
           previewUrl,
         };
         applyCompressed(outDetails);
@@ -309,6 +320,7 @@ export default function App() {
   // Preset loading handler
   const handleSelectPreset = useCallback(
     async (preset: DemoPreset) => {
+      const signal = nextFetchSignal();
       try {
         // Don't let a pending debounce compress the previous image while this one loads
         if (debounceTimerRef.current) {
@@ -320,28 +332,37 @@ export default function App() {
           mimeType: preset.mimeType,
         };
         updateOptions(nextOptions);
-        const res = await fetch(preset.url);
+        const res = await fetch(preset.url, { signal });
         const blob = await res.blob();
+        if (signal.aborted) return;
         const filename = preset.url.split("/").pop() || `${preset.key}.jpg`;
         await loadFile(blob, filename, preset.key, true, nextOptions);
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         console.error("Failed to load preset:", err);
       }
     },
-    [loadFile, updateOptions],
+    [loadFile, nextFetchSignal, updateOptions],
   );
   // Load initial preset ONCE on mount
   useEffect(() => {
+    const signal = nextFetchSignal();
     const initialPresetUrl = `${import.meta.env.BASE_URL}samples/sample-landscape.webp`;
-    fetch(initialPresetUrl)
+    fetch(initialPresetUrl, { signal })
       .then((res) => res.blob())
       .then((blob) => {
-        loadFile(blob, "sample-landscape.webp", "landscape", true);
+        if (!signal.aborted)
+          loadFile(blob, "sample-landscape.webp", "landscape", true);
       })
-      .catch((err) => console.debug("Initial preset note:", err));
-  }, [loadFile]); // loadFile identity is stable
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        console.debug("Initial preset note:", err);
+      });
+    return () => fetchAbortRef.current?.abort();
+  }, [loadFile, nextFetchSignal]); // callbacks have stable identities
   // Handle file select from dropzone
   const handleSelectFile = (file: File) => {
+    fetchAbortRef.current?.abort();
     const detected = detectInputMime(file);
     const targetMime: "image/jpeg" | "image/webp" =
       detected === "image/webp" || detected === "image/png"
@@ -378,6 +399,7 @@ export default function App() {
   };
   // Clear the active asset and cancel any in-flight work
   const handleClear = () => {
+    fetchAbortRef.current?.abort();
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     runIdRef.current++;

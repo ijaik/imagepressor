@@ -1,5 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { getImageMetadata, normalizeExifOrientation } from "../src/jpeg";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  getImageMetadata,
+  normalizeExifOrientation,
+  spliceMetadataIntoBlob,
+} from "../src/jpeg";
+import { computeTargetSize } from "../src/utils";
 import { spliceWebpMetadata } from "../src/webp";
 describe("imagepressor - JPEG & WebP metadata engine", () => {
   test("normalizeExifOrientation resets Orientation tag to 1 in Little-Endian (II) EXIF", () => {
@@ -130,7 +135,7 @@ describe("imagepressor - JPEG & WebP metadata engine", () => {
     expect(meta.hasExif).toBe(true);
     expect(meta.orientation).toBe(1);
   });
-  test("compressImage short-circuits on JPEG 100% quality without size ceiling to prevent re-compression", async () => {
+  test("compressImage short-circuits on JPEG 100% quality without size ceiling in SSR", async () => {
     const { compressImage } = await import("../src/index");
     const dummyBlob = new Blob([new Uint8Array(1000)], { type: "image/jpeg" });
     const result = await compressImage(dummyBlob, {
@@ -138,5 +143,153 @@ describe("imagepressor - JPEG & WebP metadata engine", () => {
       mimeType: "image/jpeg",
     });
     expect(result).toBe(dummyBlob);
+  });
+  test("getImageMetadata terminates cleanly on WebP chunk sizes >= 2^31", async () => {
+    const badWebp = new Uint8Array(24);
+    badWebp.set([0x52, 0x49, 0x46, 0x46]); // RIFF
+    new DataView(badWebp.buffer).setUint32(4, 16, true);
+    badWebp.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
+    badWebp.set([0x56, 0x50, 0x38, 0x20], 12); // VP8
+    new DataView(badWebp.buffer).setUint32(16, 0xfffffff8, true);
+    const meta = await getImageMetadata(
+      new Blob([badWebp], { type: "image/webp" }),
+    );
+    expect(meta.hasExif).toBe(false);
+    expect(meta.hasIccProfile).toBe(false);
+  });
+  test("getImageMetadata ignores non-ICC APP2 (MPF) and spliceMetadataIntoBlob handles short JFIF headers", async () => {
+    const mpfPayload = [0x4d, 0x50, 0x46, 0x00, 1, 2, 3, 4]; // MPF\0 + bytes
+    const len = 2 + mpfPayload.length;
+    const jpeg = new Uint8Array(4 + len);
+    jpeg.set([0xff, 0xd8, 0xff, 0xe2, (len >> 8) & 0xff, len & 0xff]);
+    jpeg.set(mpfPayload, 6);
+    const meta = await getImageMetadata(
+      new Blob([jpeg], { type: "image/jpeg" }),
+    );
+    expect(meta.hasIccProfile).toBe(false);
+    const shortJpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0])], {
+      type: "image/jpeg",
+    });
+    const out = await spliceMetadataIntoBlob(shortJpeg, [
+      new Uint8Array([0xff, 0xe1, 0, 4, 0, 0]),
+    ]);
+    expect(out.size).toBeGreaterThan(shortJpeg.size);
+  });
+  test("computeTargetSize clamps thin aspect ratios to at least 1 px", () => {
+    expect(computeTargetSize(4000, 10, 100)).toEqual({ width: 100, height: 1 });
+  });
+});
+describe("compressImage pipeline with OffscreenCanvas stubs", () => {
+  const g = globalThis as Record<string, unknown>;
+  const origOffscreen = g.OffscreenCanvas;
+  const origBitmap = g.createImageBitmap;
+  afterEach(() => {
+    g.OffscreenCanvas = origOffscreen;
+    g.createImageBitmap = origBitmap;
+  });
+  function stubCanvas(
+    encode: (opts: {
+      width: number;
+      height: number;
+      type: string;
+      quality: number;
+    }) => Blob,
+    dims = { width: 600, height: 400 },
+  ) {
+    const calls: Array<{
+      blobSize: number;
+      width: number;
+      height: number;
+      quality: number;
+      type: string;
+    }> = [];
+    g.createImageBitmap = async (blob: Blob) => ({
+      width: dims.width,
+      height: dims.height,
+      blobSize: blob.size,
+      close() {},
+    });
+    g.OffscreenCanvas = class {
+      width: number;
+      height: number;
+      lastInputSize = 0;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+      }
+      getContext() {
+        return {
+          drawImage: (bmp: { blobSize: number }) => {
+            this.lastInputSize = bmp.blobSize;
+          },
+        };
+      }
+      async convertToBlob(opts: { type: string; quality: number }) {
+        calls.push({
+          blobSize: this.lastInputSize,
+          width: this.width,
+          height: this.height,
+          quality: opts.quality,
+          type: opts.type,
+        });
+        return encode({
+          width: this.width,
+          height: this.height,
+          type: opts.type,
+          quality: opts.quality,
+        });
+      }
+    };
+    return calls;
+  }
+  test("converts AVIF to JPEG even when JPEG output is larger than input", async () => {
+    const { compressImage } = await import("../src/index");
+    stubCanvas(({ type }) => new Blob([new Uint8Array(500)], { type }));
+    const avif = new File([new Uint8Array(100)], "photo.avif", {
+      type: "image/avif",
+    });
+    const out = await compressImage(avif, {
+      mimeType: "image/jpeg",
+      useWebWorker: false,
+    });
+    expect(out.type).toBe("image/jpeg");
+    expect((out as File).name).toBe("photo.jpg");
+    expect(out.size).toBe(500);
+  });
+  test("maxSizeMB retries from original source, lowers quality below 0.65, and scales below 800 px", async () => {
+    const { compressImage } = await import("../src/index");
+    const calls = stubCanvas(
+      ({ width, quality, type }) =>
+        new Blob([new Uint8Array(Math.round(width * quality * 10))], { type }),
+      { width: 600, height: 400 },
+    );
+    const input = new Blob([new Uint8Array(5000)], { type: "image/jpeg" });
+    const out = await compressImage(input, {
+      quality: 0.5,
+      maxSizeMB: 1000 / (1024 * 1024),
+      useWebWorker: false,
+      preserveMetadata: false,
+    });
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls[1].blobSize).toBe(5000);
+    expect(calls[1].width).toBeLessThan(600);
+    expect(calls[1].quality).toBeLessThan(0.5);
+    expect(out.size).toBeLessThanOrEqual(1000);
+  });
+  test("quality 1 short-circuits without invoking canvas and AbortSignal rejects", async () => {
+    const { compressImage } = await import("../src/index");
+    const calls = stubCanvas(
+      ({ type }) => new Blob([new Uint8Array(10)], { type }),
+    );
+    const input = new Blob([new Uint8Array(500)], { type: "image/jpeg" });
+    expect(
+      await compressImage(input, { quality: 1, useWebWorker: false }),
+    ).toBe(input);
+    expect(calls.length).toBe(0);
+    const controller = new AbortController();
+    controller.abort();
+    expect(
+      compressImage(input, { signal: controller.signal, useWebWorker: false }),
+    ).rejects.toThrow();
   });
 });

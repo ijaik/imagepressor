@@ -1,18 +1,8 @@
 import { compressWithMainThread } from "./canvas";
 import type { CompressionResult } from "./types";
-import { assertNotAborted } from "./utils";
+import { assertNotAborted, computeTargetSize } from "./utils";
 const WORKER_SCRIPT = `
-function computeTargetSize(width, height, maxWidth, maxHeight) {
-  if (maxWidth && width > maxWidth) {
-    height = Math.round((height * maxWidth) / width);
-    width = maxWidth;
-  }
-  if (maxHeight && height > maxHeight) {
-    width = Math.round((width * maxHeight) / height);
-    height = maxHeight;
-  }
-  return { width, height };
-}
+const computeTargetSize = ${computeTargetSize.toString()};
 self.onmessage = async (e) => {
   const { blob, maxWidth, maxHeight, quality, mimeType } = e.data;
   try {
@@ -91,6 +81,7 @@ export async function compressWithWorker(
     );
   }
   return new Promise<CompressionResult>((resolve, reject) => {
+    let settled = false;
     function cleanup() {
       activeWorker.terminate();
       signal?.removeEventListener("abort", onAbort);
@@ -100,6 +91,8 @@ export async function compressWithWorker(
       }
     }
     const onAbort = () => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(new DOMException("Compression aborted", "AbortError"));
     };
@@ -111,6 +104,8 @@ export async function compressWithWorker(
       signal.addEventListener("abort", onAbort, { once: true });
     }
     activeWorker.onmessage = (e) => {
+      if (settled) return;
+      settled = true;
       cleanup();
       if (e.data.success)
         resolve({
@@ -121,7 +116,21 @@ export async function compressWithWorker(
       else reject(new Error(e.data.error || "Worker compression failed"));
     };
     activeWorker.onerror = (err) => {
+      if (settled) return;
+      settled = true;
       cleanup();
+      // CSP `worker-src` blocks `blob:` workers asynchronously with an empty error event; fall back to main thread.
+      if (!err.message) {
+        compressWithMainThread(
+          blob,
+          maxWidth,
+          maxHeight,
+          quality,
+          mimeType,
+          signal,
+        ).then(resolve, reject);
+        return;
+      }
       reject(new Error(err.message || "Worker execution failed"));
     };
     activeWorker.postMessage({

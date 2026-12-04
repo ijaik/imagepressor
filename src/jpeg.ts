@@ -3,6 +3,10 @@ export type JpegMetadata = ImageMetadata;
 export type { ImageMetadata };
 const METADATA_WINDOW_SIZE = 256 * 1024;
 const EXIF_PREFIX = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
+const ICC_PREFIX = [
+  0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00,
+];
+const MAX_ICC_CHUNK_BYTES = 65535 - 2 - ICC_PREFIX.length - 2; // 65519 bytes per APP2 chunk
 export type MetadataEntryKind =
   "jpeg-app1" | "jpeg-app2" | "webp-exif" | "webp-iccp";
 export interface MetadataEntry {
@@ -13,10 +17,14 @@ export interface MetadataEntry {
    */
   bytes: Uint8Array;
 }
-function hasExifPrefix(bytes: Uint8Array, offset = 0): boolean {
-  if (bytes.length < offset + EXIF_PREFIX.length) return false;
-  for (let i = 0; i < EXIF_PREFIX.length; i++)
-    if (bytes[offset + i] !== EXIF_PREFIX[i]) return false;
+function hasPrefix(
+  bytes: Uint8Array,
+  prefix: readonly number[],
+  offset = 0,
+): boolean {
+  if (bytes.length < offset + prefix.length) return false;
+  for (let i = 0; i < prefix.length; i++)
+    if (bytes[offset + i] !== prefix[i]) return false;
   return true;
 }
 function toDataView(bytes: Uint8Array): DataView {
@@ -105,7 +113,8 @@ async function* walkWebp(
       fourCC = headerView.getUint32(0, false);
       chunkDataSize = headerView.getUint32(4, true);
     }
-    const paddedSize = (chunkDataSize + 1) & ~1;
+    // Use arithmetic instead of `~1` because JS bitwise ops truncate lengths >= 2^31 to negative Int32.
+    const paddedSize = chunkDataSize + (chunkDataSize & 1);
     const isExif = fourCC === 0x45584946;
     const isIcc = fourCC === 0x49434350;
     if ((isExif && chunkDataSize >= 6) || isIcc) {
@@ -118,7 +127,9 @@ async function* walkWebp(
         yield { kind: isExif ? "webp-exif" : "webp-iccp", bytes };
       }
     }
-    offset += 8 + paddedSize;
+    const nextOffset = offset + 8 + paddedSize;
+    if (nextOffset <= offset) return;
+    offset = nextOffset;
   }
 }
 /**
@@ -144,7 +155,7 @@ async function* walkMetadata(fileOrBlob: Blob): AsyncGenerator<MetadataEntry> {
     yield* walkWebp(fileOrBlob, view);
 }
 function wrapExifAsApp1(chunkData: Uint8Array): Uint8Array {
-  const tiffBytes = hasExifPrefix(chunkData)
+  const tiffBytes = hasPrefix(chunkData, EXIF_PREFIX)
     ? chunkData.subarray(EXIF_PREFIX.length)
     : chunkData;
   // 0xFFE1 + len + 'Exif\0\0' + TIFF
@@ -158,21 +169,31 @@ function wrapExifAsApp1(chunkData: Uint8Array): Uint8Array {
   app1.set(tiffBytes, 4 + EXIF_PREFIX.length);
   return app1;
 }
-function wrapIccAsApp2(iccBytes: Uint8Array): Uint8Array {
-  // 0xFFE2 + len + 'ICC_PROFILE\0' + seq + count + ICC
-  const iccHeader = [
-    0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00,
-    0x01, 0x01,
-  ];
-  const app2Length = 2 + iccHeader.length + iccBytes.length;
-  const app2 = new Uint8Array(2 + app2Length);
-  app2[0] = 0xff;
-  app2[1] = 0xe2;
-  app2[2] = (app2Length >> 8) & 0xff;
-  app2[3] = app2Length & 0xff;
-  app2.set(iccHeader, 4);
-  app2.set(iccBytes, 4 + iccHeader.length);
-  return app2;
+function wrapIccAsApp2(iccBytes: Uint8Array): Uint8Array[] {
+  const chunkCount = Math.max(
+    1,
+    Math.ceil(iccBytes.length / MAX_ICC_CHUNK_BYTES),
+  );
+  if (chunkCount > 255) return [];
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < chunkCount; i++) {
+    const slice = iccBytes.subarray(
+      i * MAX_ICC_CHUNK_BYTES,
+      (i + 1) * MAX_ICC_CHUNK_BYTES,
+    );
+    const app2Length = 2 + ICC_PREFIX.length + 2 + slice.length;
+    const app2 = new Uint8Array(2 + app2Length);
+    app2[0] = 0xff;
+    app2[1] = 0xe2;
+    app2[2] = (app2Length >> 8) & 0xff;
+    app2[3] = app2Length & 0xff;
+    app2.set(ICC_PREFIX, 4);
+    app2[4 + ICC_PREFIX.length] = i + 1;
+    app2[4 + ICC_PREFIX.length + 1] = chunkCount;
+    app2.set(slice, 4 + ICC_PREFIX.length + 2);
+    chunks.push(app2);
+  }
+  return chunks;
 }
 /**
  * Extracts raw EXIF (APP1 / RIFF EXIF) and ICC Profile (APP2 / RIFF ICCP)
@@ -201,7 +222,7 @@ export async function extractMetadataSegments(
         break;
       }
       case "webp-iccp": {
-        segments.push(wrapIccAsApp2(entry.bytes));
+        segments.push(...wrapIccAsApp2(entry.bytes));
         break;
       }
     }
@@ -260,7 +281,7 @@ export async function spliceMetadataIntoBlob(
   if (headView.byteLength < 4 || headView.getUint16(0) !== 0xffd8)
     return compressedBlob;
   let startOffset = 2; // After SOI (0xFFD8)
-  if (headView.getUint16(2) === 0xffe0) {
+  if (headView.byteLength >= 6 && headView.getUint16(2) === 0xffe0) {
     const jfifLen = headView.getUint16(4);
     startOffset = 4 + jfifLen;
   }
@@ -288,7 +309,7 @@ export async function getImageMetadata(
   };
   for await (const entry of walkMetadata(fileOrBlob)) {
     if (entry.kind === "jpeg-app1") {
-      if (hasExifPrefix(entry.bytes, 4)) {
+      if (hasPrefix(entry.bytes, EXIF_PREFIX, 4)) {
         result.hasExif = true;
         parseExifTiff(toDataView(entry.bytes), 10, result);
       }
@@ -296,12 +317,14 @@ export async function getImageMetadata(
       result.hasExif = true;
       parseExifTiff(
         toDataView(entry.bytes),
-        hasExifPrefix(entry.bytes) ? EXIF_PREFIX.length : 0,
+        hasPrefix(entry.bytes, EXIF_PREFIX) ? EXIF_PREFIX.length : 0,
         result,
       );
-    } else {
-      // JPEG APP2 or WebP ICCP: a profile is embedded, but its color space
-      // cannot be assumed from the transport marker alone.
+    } else if (
+      entry.kind === "webp-iccp" ||
+      (entry.bytes.length >= 18 && hasPrefix(entry.bytes, ICC_PREFIX, 4))
+    ) {
+      // JPEG APP2 (with ICC_PROFILE\0 header) or WebP ICCP chunk
       result.hasIccProfile = true;
       result.colorSpace = "ICC profile embedded";
     }

@@ -167,10 +167,7 @@ export default function ComparisonViewer({
   if (!original) {
     return (
       <div
-        className={`
-          "flex min-h-70 flex-1 flex-col items-center justify-center gap-2 rounded-panel border border-line bg-ink-2 px-6 py-10 text-center",
-          ${className}
-        `}
+        className={`flex min-h-70 flex-1 flex-col items-center justify-center gap-2 rounded-panel border border-line bg-ink-2 px-6 py-10 text-center ${className ?? ""}`}
       >
         <Layers className="size-4 text-dim" aria-hidden="true" />
         <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
@@ -189,7 +186,7 @@ export default function ComparisonViewer({
   const badge =
     "pointer-events-none absolute z-10 flex items-center gap-2 rounded-control border border-line bg-ink px-2.5 py-1.5 font-mono text-[10px] tabular-nums";
   return (
-    <div className={`flex min-h-0 flex-col gap-2 ${className}`}>
+    <div className={`flex min-h-0 flex-col gap-2 ${className ?? ""}`}>
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-panel border border-line bg-ink-2 px-3 py-2">
         <Segmented
@@ -247,13 +244,13 @@ export default function ComparisonViewer({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className={`relative min-h-100 w-full flex-1 touch-none select-none overflow-hidden rounded-panel border border-line sm:min-h-130 cursor-ew-resize ${showCheckered ? "bg-checker" : "bg-[#0a0908]"}`}
+          className={`relative min-h-100 w-full flex-1 touch-pan-y select-none overflow-hidden rounded-panel border border-line sm:min-h-130 cursor-ew-resize ${showCheckered ? "bg-checker" : "bg-[#0a0908]"}`}
         >
           <div className="absolute inset-0 flex items-center justify-center overflow-hidden p-5">
             <img
               src={compressed ? compressed.previewUrl : original.previewUrl}
               alt="Compressed result"
-              className={`transition-transform duration-100 ${ZOOM_CLASS[zoomLevel]}`}
+              className={`transition-transform duration-100 motion-reduce:transition-none ${ZOOM_CLASS[zoomLevel]}`}
             />
           </div>
           <div className={`${badge} top-3 right-3`}>
@@ -289,7 +286,7 @@ export default function ComparisonViewer({
             <img
               src={original.previewUrl}
               alt="Original"
-              className={`transition-transform duration-100 ${ZOOM_CLASS[zoomLevel]}`}
+              className={`transition-transform duration-100 motion-reduce:transition-none ${ZOOM_CLASS[zoomLevel]}`}
             />
           </div>
           <div className={`${badge} top-3 left-3`}>
@@ -396,7 +393,7 @@ export default function ComparisonViewer({
                 : (compressed?.previewUrl ?? original.previewUrl)
             }
             alt="Comparison"
-            className={`transition-transform duration-100 ${ZOOM_CLASS[zoomLevel]}`}
+            className={`transition-transform duration-100 motion-reduce:transition-none ${ZOOM_CLASS[zoomLevel]}`}
           />
           <div className={`${badge} top-3 left-1/2 -translate-x-1/2`}>
             <span className="text-dim">showing</span>

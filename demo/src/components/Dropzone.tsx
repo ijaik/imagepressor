@@ -184,14 +184,14 @@ export default function Dropzone({
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              className={`group flex min-h-58 cursor-pointer flex-col items-center justify-center gap-3 rounded-panel border border-dashed px-6 py-10 text-center transition-colors duration-150" ${
+              className={`group flex min-h-58 cursor-pointer flex-col items-center justify-center gap-3 rounded-panel border border-dashed px-6 py-10 text-center transition-colors duration-150 ${
                 isDragging
                   ? "border-signal bg-signal/[0.07]"
                   : "border-line-2 hover:border-dim hover:bg-ink-2"
               }`}
             >
               <UploadCloud
-                className={`size-5 transition-colors duration-150" ${
+                className={`size-5 transition-colors duration-150 ${
                   isDragging ? "text-signal" : "text-dim group-hover:text-paper"
                 }`}
                 aria-hidden="true"

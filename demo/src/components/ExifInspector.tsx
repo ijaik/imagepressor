@@ -35,8 +35,7 @@ export default function ExifInspector({
       <div className="flex min-h-11 flex-wrap items-baseline justify-between gap-2 border-b border-line px-4 py-2.5">
         <Label>03 — metadata</Label>
         <span
-          className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em]" ${status.tone}
-            `}
+          className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] ${status.tone}`}
         >
           {profileKept || exifKept ? (
             <CheckCircle2 className="size-3" aria-hidden="true" />

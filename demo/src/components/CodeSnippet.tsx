@@ -78,9 +78,7 @@ pnpm add imagepressor`;
           type="button"
           onClick={handleCopy}
           title="Copy to clipboard"
-          className={`
-            "inline-flex h-7 cursor-pointer items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors duration-150",
-            ${copied ? "text-good" : "text-dim hover:text-paper"}`}
+          className={`inline-flex h-7 cursor-pointer items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors duration-150 ${copied ? "text-good" : "text-dim hover:text-paper"}`}
         >
           {copied ? (
             <Check className="size-3" aria-hidden="true" />

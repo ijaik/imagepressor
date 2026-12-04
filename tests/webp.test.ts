@@ -4,6 +4,7 @@ import {
   normalizeExif,
   parseChunks,
   serializeChunks,
+  spliceWebpMetadata,
 } from "../src/webp";
 import { getImageMetadata } from "../src/jpeg";
 // Helper to build a minimal valid simple lossy VP8 WebP
@@ -175,5 +176,66 @@ describe("WebP EXIF Muxer", () => {
     expect(segments.length).toBe(1);
     expect(segments[0][0]).toBe(0xff);
     expect(segments[0][1]).toBe(0xe1); // APP1
+  });
+  test("spliceWebpMetadata keeps EXIF when XMP APP1 and MPF APP2 follow it", async () => {
+    const baseWebp = createSimpleVp8Webp(640, 480);
+    const exifSeg = new Uint8Array(10 + 22);
+    exifSeg[0] = 0xff;
+    exifSeg[1] = 0xe1;
+    exifSeg[2] = 0x00;
+    exifSeg[3] = 30;
+    exifSeg.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 4);
+    exifSeg.set(createSyntheticExif(1, false), 10);
+    const xmpSeg = new Uint8Array(40);
+    xmpSeg[0] = 0xff;
+    xmpSeg[1] = 0xe1;
+    xmpSeg[2] = 0x00;
+    xmpSeg[3] = 38;
+    xmpSeg.set(new TextEncoder().encode("http://ns.adobe.com/xap/1.0/\0"), 4);
+    const mpfSeg = new Uint8Array(24);
+    mpfSeg[0] = 0xff;
+    mpfSeg[1] = 0xe2;
+    mpfSeg[2] = 0x00;
+    mpfSeg[3] = 22;
+    mpfSeg.set([0x4d, 0x50, 0x46, 0x00], 4);
+    const out = await spliceWebpMetadata(
+      new Blob([baseWebp.buffer as ArrayBuffer], { type: "image/webp" }),
+      [exifSeg, xmpSeg, mpfSeg],
+      640,
+      480,
+    );
+    const chunks = parseChunks(new Uint8Array(await out.arrayBuffer()));
+    expect(chunks.some((c) => c.fourCC === "EXIF")).toBe(true);
+    expect(chunks.some((c) => c.fourCC === "ICCP")).toBe(false);
+  });
+  test("large (>64 KB) ICC profile splits cleanly into JPEG APP2 chunks and merges back into WebP", async () => {
+    const { extractMetadataSegments } = await import("../src/jpeg");
+    const { insertWebPExif } = await import("../src/webp");
+    const bigIcc = new Uint8Array(70_000);
+    for (let i = 0; i < bigIcc.length; i++) bigIcc[i] = i & 0xff;
+    const webpWithBigIcc = insertWebPExif(
+      createSimpleVp8Webp(100, 100),
+      undefined,
+      bigIcc,
+    );
+    const app2Segments = await extractMetadataSegments(
+      new Blob([webpWithBigIcc.buffer as ArrayBuffer], { type: "image/webp" }),
+    );
+    expect(app2Segments.length).toBe(2);
+    expect(app2Segments[0][16]).toBe(1);
+    expect(app2Segments[0][17]).toBe(2);
+    expect(app2Segments[1][16]).toBe(2);
+    const roundTripped = await spliceWebpMetadata(
+      new Blob([createSimpleVp8Webp(100, 100).buffer as ArrayBuffer], {
+        type: "image/webp",
+      }),
+      app2Segments,
+      100,
+      100,
+    );
+    const iccp = parseChunks(
+      new Uint8Array(await roundTripped.arrayBuffer()),
+    ).find((c) => c.fourCC === "ICCP");
+    expect(iccp?.data).toEqual(bigIcc);
   });
 });

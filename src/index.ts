@@ -102,24 +102,21 @@ export async function compressImage(
   const report = (stage: StageName) =>
     onProgress?.(STAGES[stage].progress, STAGES[stage].stage);
   assertNotAborted(signal);
-  const isSameFormat = !inputMime || inputMime === mimeType;
   const maxSizeBytes = maxSizeMB * 1024 * 1024;
+  const hasCeiling = maxSizeMB !== undefined && Number.isFinite(maxSizeBytes);
   const isFullQualityWithoutCeiling =
-    quality >= 1 &&
-    (!maxSizeMB || !Number.isFinite(maxSizeBytes)) &&
-    !maxWidth &&
-    !maxHeight;
+    quality >= 1 && !hasCeiling && !maxWidth && !maxHeight;
   if (isFullQualityWithoutCeiling) {
     const original = fullQualityOriginal(fileOrBlob, mimeType, onProgress);
     if (original) return original;
   }
   // Only skip if a finite size ceiling was given, file is already under it, and quality is 1 without resizing
   const isAlreadyWithinBounds =
-    Number.isFinite(maxSizeBytes) &&
+    hasCeiling &&
     fileOrBlob.size <= maxSizeBytes &&
     !maxWidth &&
     !maxHeight &&
-    (!inputMime || inputMime === mimeType) &&
+    inputMime === mimeType &&
     quality >= 1;
   if (isAlreadyWithinBounds) return fileOrBlob;
   report("extract");
@@ -149,23 +146,37 @@ export async function compressImage(
     mimeType,
     signal,
   );
-  // 3. Adaptive second pass if output still exceeds maxSizeBytes
-  if (Number.isFinite(maxSizeBytes) && result.blob.size > maxSizeBytes) {
-    report("optimize");
-    const scaleRatio = Math.sqrt(maxSizeBytes / result.blob.size) * 0.95;
-    const nextW = Math.max(
-      800,
-      Math.round(result.width * Math.min(0.85, scaleRatio)),
-    );
-    const nextQ = Math.max(0.65, quality * 0.85);
-    result = await runner(
-      result.blob,
-      nextW,
-      undefined,
-      nextQ,
-      mimeType,
-      signal,
-    );
+  // 3. Adaptive retries from the original source if output still exceeds maxSizeBytes
+  if (hasCeiling && result.blob.size > maxSizeBytes) {
+    let smallest = result;
+    let attemptQuality = quality;
+    for (
+      let attempt = 0;
+      attempt < 3 && result.blob.size > maxSizeBytes;
+      attempt++
+    ) {
+      report("optimize");
+      const scaleRatio = Math.min(
+        0.85,
+        Math.sqrt(maxSizeBytes / result.blob.size) * 0.95,
+      );
+      const nextW = Math.max(1, Math.round(result.width * scaleRatio));
+      const nextH = Math.max(1, Math.round(result.height * scaleRatio));
+      attemptQuality = Math.min(
+        attemptQuality,
+        Math.max(0.4, attemptQuality * 0.8),
+      );
+      result = await runner(
+        fileOrBlob,
+        nextW,
+        nextH,
+        attemptQuality,
+        mimeType,
+        signal,
+      );
+      if (result.blob.size < smallest.blob.size) smallest = result;
+    }
+    result = smallest;
   }
   assertNotAborted(signal);
   report("preserve");
@@ -197,14 +208,16 @@ export async function compressImage(
   // When a size ceiling was requested, return the smallest attempt instead: the
   // caller asked for a target, so silently substituting the larger original would
   // defeat the request.
+  const resolvedInputMime =
+    inputMime ?? (container ? (`image/${container}` as const) : undefined);
+  const isSameFormat = resolvedInputMime === mimeType;
   const shouldPreventExpansion = strict !== undefined ? strict : isSameFormat;
-  const hasSizeCeiling = Number.isFinite(maxSizeBytes);
   if (
     finalBlob.size >= fileOrBlob.size &&
     shouldPreventExpansion &&
     !maxWidth &&
     !maxHeight &&
-    !hasSizeCeiling
+    !hasCeiling
   ) {
     console.warn(
       `[imagepressor] Notice: Compression to ${mimeType} resulted in a larger file (${(finalBlob.size / (1024 * 1024)).toFixed(2)} MB vs original ${(fileOrBlob.size / (1024 * 1024)).toFixed(2)} MB). Returning original file to prevent file size expansion.`,
@@ -218,15 +231,21 @@ export async function compressImage(
     !isSameFormat
   )
     console.warn(
-      `[imagepressor] Notice: Format conversion from ${inputMime || "original"} to ${mimeType} increased file size from ${(fileOrBlob.size / (1024 * 1024)).toFixed(2)} MB to ${(finalBlob.size / (1024 * 1024)).toFixed(2)} MB. Modern formats like WebP are ~30% more efficient than legacy JPEG. To prevent expansion, set strict: true or specify maxSizeMB.`,
+      `[imagepressor] Notice: Format conversion from ${resolvedInputMime || "original"} to ${mimeType} increased file size from ${(fileOrBlob.size / (1024 * 1024)).toFixed(2)} MB to ${(finalBlob.size / (1024 * 1024)).toFixed(2)} MB. Modern formats like WebP are ~30% more efficient than legacy JPEG. To prevent expansion, set strict: true or specify maxSizeMB.`,
     );
   report("complete");
   // 6. If input was a File, preserve name and lastModified
   if (fileOrBlob instanceof File) {
-    const ext = mimeType === "image/webp" ? "webp" : "jpg";
+    const outMime = finalBlob.type || mimeType;
+    const ext =
+      outMime === "image/webp"
+        ? "webp"
+        : outMime === "image/png"
+          ? "png"
+          : "jpg";
     const baseName = fileOrBlob.name.replace(/\.[^/.]+$/, "") || "photo";
     return new File([finalBlob], `${baseName}.${ext}`, {
-      type: mimeType,
+      type: outMime,
       lastModified: fileOrBlob.lastModified,
     });
   }

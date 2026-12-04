@@ -123,7 +123,7 @@ export function Segmented<T extends string | number | undefined>({
               selected
                 ? tone === "inverse"
                   ? "border-paper bg-paper text-ink"
-                  : "border-signal/70 bg-signal/15 text-signal"
+                  : "border-signal/70 bg-signal/10 text-signal"
                 : "border-line bg-transparent text-muted hover:border-line-2 hover:text-paper"
             }`}
           >
@@ -171,11 +171,17 @@ export const Toggle: React.FC<{
   </label>
 );
 /* ------------------------------------------------------------------- readout */
+const READOUT_TONES = {
+  paper: "text-paper",
+  good: "text-good",
+  warn: "text-warn",
+  signal: "text-signal",
+} as const;
 export const Readout: React.FC<{
   label: string;
   value: React.ReactNode;
   note?: React.ReactNode;
-  tone?: "paper" | "good" | "warn" | "signal";
+  tone?: keyof typeof READOUT_TONES;
   icon?: React.ReactNode;
 }> = ({ label, value, note, tone = "paper", icon }) => (
   <div className="min-w-0 px-4 py-3">
@@ -188,7 +194,7 @@ export const Readout: React.FC<{
       <Label className="truncate">{label}</Label>
     </div>
     <div
-      className={`mt-1.5 truncate font-mono text-[15px] tabular-nums tracking-tight ${tone === "good" && "text-good"} ${tone === "warn" && "text-warn"} ${tone === "signal" && "text-signal"} ${tone === "paper" && "text-paper"}`}
+      className={`mt-1.5 truncate font-mono text-[15px] tabular-nums tracking-tight ${READOUT_TONES[tone]}`}
     >
       {value}
     </div>

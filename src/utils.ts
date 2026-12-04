@@ -47,12 +47,12 @@ export function computeTargetSize(
   maxHeight?: number,
 ): { width: number; height: number } {
   if (maxWidth && width > maxWidth) {
-    height = Math.round((height * maxWidth) / width);
-    width = maxWidth;
+    height = Math.max(1, Math.round((height * maxWidth) / width));
+    width = Math.max(1, Math.round(maxWidth));
   }
   if (maxHeight && height > maxHeight) {
-    width = Math.round((width * maxHeight) / height);
-    height = maxHeight;
+    width = Math.max(1, Math.round((width * maxHeight) / height));
+    height = Math.max(1, Math.round(maxHeight));
   }
   return { width, height };
 }

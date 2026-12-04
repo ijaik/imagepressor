@@ -176,12 +176,17 @@ export default function OptionsPanel({
           step={1}
           value={displayQuality}
           aria-label="Compression quality"
+          aria-valuetext={`${displayQuality}%`}
           onChange={(e) => setLocalQuality(Number(e.target.value))}
           onPointerUp={commitQuality}
           onKeyUp={commitQuality}
           onBlur={commitQuality}
           onPointerCancel={() => setLocalQuality(null)}
-          style={{ "--fill": displayQuality } as CSSProperties}
+          style={
+            {
+              "--fill": ((displayQuality - 5) / 95) * 100,
+            } as CSSProperties
+          }
         />
         <Segmented
           label="Quality snap points"
@@ -259,10 +264,18 @@ export default function OptionsPanel({
                   value={options[field.key] ?? ""}
                   onChange={(e) => {
                     const raw = e.target.value;
+                    const parsed = Number(raw);
                     updateOption(
                       field.key,
-                      raw ? Math.max(10, Number(raw)) : undefined,
+                      raw && Number.isFinite(parsed) && parsed > 0
+                        ? Math.round(parsed)
+                        : undefined,
                     );
+                  }}
+                  onBlur={() => {
+                    const val = options[field.key];
+                    if (val !== undefined && val < 10)
+                      updateOption(field.key, 10);
                   }}
                   className="h-9 w-full rounded-control border border-line bg-ink px-2.5 pr-8 font-mono text-[12px] tabular-nums text-paper placeholder:text-dim/70 hover:border-line-2 focus:border-signal focus:outline-none"
                 />
