@@ -35,8 +35,7 @@ export default function CodeSnippet({ options }: { options: CompressOptions }) {
     cleanOpts.maxSizeMB = options.maxSizeMB;
   if (options.maxWidth) cleanOpts.maxWidth = options.maxWidth;
   if (options.maxHeight) cleanOpts.maxHeight = options.maxHeight;
-  if (options.mimeType && options.mimeType !== "image/jpeg")
-    cleanOpts.mimeType = options.mimeType;
+  if (options.mimeType) cleanOpts.mimeType = options.mimeType;
   if (options.preserveMetadata === false) cleanOpts.preserveMetadata = false;
   if (options.useWebWorker === false) cleanOpts.useWebWorker = false;
   if (options.strict !== undefined) cleanOpts.strict = options.strict;

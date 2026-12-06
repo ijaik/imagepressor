@@ -1,10 +1,5 @@
-import type {
-  CompressOptions,
-  ImageMetadata,
-  JpegMetadata,
-} from "imagepressor";
-export type { CompressOptions, ImageMetadata, JpegMetadata };
-export type ExifTagInfo = ImageMetadata;
+import type { CompressOptions, ImageMetadata } from "imagepressor";
+export type { CompressOptions, ImageMetadata };
 export interface ImageFileDetails {
   file: File | Blob;
   name: string;

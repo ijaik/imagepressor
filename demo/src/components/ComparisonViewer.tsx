@@ -1,7 +1,6 @@
 import {
   useState,
   useRef,
-  useCallback,
   type ReactNode,
   type PointerEvent,
   type KeyboardEvent,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import type { ImageFileDetails } from "../types";
 import { formatBytes } from "../lib/format";
+import { blobToPng } from "../lib/image";
 import { useCopiedFlag } from "../lib/clipboard";
 import { Button, Label, Segmented } from "./Primitives";
 type ViewMode = "split" | "side-by-side" | "flip";
@@ -93,12 +93,14 @@ export default function ComparisonViewer({
   const [copied, flashCopied] = useCopiedFlag();
   const containerRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
-  const updatePosition = useCallback((clientX: number) => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
+  const updatePosition = (clientX: number) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const x = Math.max(0, Math.min(clientX - rect.left, rect.width));
     setSliderPos(Math.max(0, Math.min(100, (x / rect.width) * 100)));
-  }, []);
+  };
   const handlePointerDown = (e: PointerEvent) => {
     isDraggingRef.current = true;
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -121,41 +123,10 @@ export default function ComparisonViewer({
     else if (e.key === "ArrowRight")
       setSliderPos((prev) => Math.min(100, prev + 5));
   };
-  // Clipboard image writes only accept PNG, so other formats convert once.
-  const toPngBlob = (blob: Blob): Promise<Blob> =>
-    new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(blob);
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          URL.revokeObjectURL(url);
-          reject(new Error("Canvas 2D context unavailable"));
-          return;
-        }
-        ctx.drawImage(img, 0, 0);
-        canvas.toBlob((pngBlob) => {
-          URL.revokeObjectURL(url);
-          if (pngBlob) resolve(pngBlob);
-          else reject(new Error("PNG conversion failed"));
-        }, "image/png");
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("Failed to decode image"));
-      };
-      img.src = url;
-    });
   const handleCopyImage = async () => {
     if (!compressed) return;
     try {
-      const pngBlob =
-        compressed.file.type === "image/png"
-          ? compressed.file
-          : await toPngBlob(compressed.file);
+      const pngBlob = await blobToPng(compressed.file);
       await navigator.clipboard.write([
         new ClipboardItem({ "image/png": pngBlob }),
       ]);
@@ -181,7 +152,9 @@ export default function ComparisonViewer({
     );
   }
   const savedPercent = compressed
-    ? ((original.size - compressed.size) / original.size) * 100
+    ? original.size > 0
+      ? ((original.size - compressed.size) / original.size) * 100
+      : 0
     : null;
   const badge =
     "pointer-events-none absolute z-10 flex items-center gap-2 rounded-control border border-line bg-ink px-2.5 py-1.5 font-mono text-[10px] tabular-nums";

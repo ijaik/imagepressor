@@ -1,9 +1,9 @@
-import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { CheckCircle2, Clock, ShieldAlert } from "lucide-react";
 import { Label, Panel, Readout } from "./Primitives";
-import type { ExifTagInfo } from "../types";
+import type { ImageMetadata } from "../types";
 export interface ExifInspectorProps {
-  originalExif: ExifTagInfo | null;
-  compressedExif: ExifTagInfo | null;
+  originalExif: ImageMetadata | null;
+  compressedExif: ImageMetadata | null;
   preserveMetadata: boolean;
 }
 export default function ExifInspector({
@@ -20,14 +20,17 @@ export default function ExifInspector({
     originalExif.hasExif;
   const profileKept =
     preserveMetadata && Boolean(compressedExif?.hasIccProfile);
-  const exifKept =
-    preserveMetadata &&
-    Boolean(compressedExif?.hasExif || originalExif.hasExif);
-  const status = profileKept
-    ? { label: "icc + exif kept", tone: "text-good" }
-    : exifKept
-      ? { label: "exif kept", tone: "text-good" }
-      : { label: "stripped", tone: "text-dim" };
+  const exifKept = preserveMetadata && Boolean(compressedExif?.hasExif);
+  const status = !compressedExif
+    ? { label: "awaiting output", tone: "text-dim", ok: false, pending: true }
+    : profileKept && exifKept
+      ? { label: "icc + exif kept", tone: "text-good", ok: true, pending: false }
+      : exifKept
+        ? { label: "exif kept", tone: "text-good", ok: true, pending: false }
+        : profileKept
+          ? { label: "icc kept", tone: "text-good", ok: true, pending: false }
+          : { label: "stripped", tone: "text-dim", ok: false, pending: false };
+
   const camera =
     `${originalExif.make ?? ""} ${originalExif.model ?? ""}`.trim();
   return (
@@ -37,8 +40,10 @@ export default function ExifInspector({
         <span
           className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] ${status.tone}`}
         >
-          {profileKept || exifKept ? (
+          {status.ok ? (
             <CheckCircle2 className="size-3" aria-hidden="true" />
+          ) : status.pending ? (
+            <Clock className="size-3" aria-hidden="true" />
           ) : (
             <ShieldAlert className="size-3" aria-hidden="true" />
           )}
@@ -82,9 +87,9 @@ export default function ExifInspector({
       </dl>
       {!hasAnyMetadata && (
         <p className="border-t border-line px-4 py-3 text-[11px] leading-relaxed text-dim">
-          This sample carries plain raster headers only. Load the Portrait
-          specimen to see camera tags and an embedded Display P3 profile travel
-          through the encoder.
+          This sample carries plain raster headers only. Load the Landscape or
+          Portrait specimen to see camera EXIF tags and an embedded ICC profile
+          travel through the encoder.
         </p>
       )}
     </Panel>

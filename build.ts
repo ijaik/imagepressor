@@ -1,5 +1,13 @@
-import { rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { build } from "bun";
+function rewriteRelativeSpecifiers(source: string, ext: ".js" | ".cjs"): string {
+  return source.replace(/from "(\.[^"]+)"/g, (_, spec: string) =>
+    spec.endsWith(".js") || spec.endsWith(".cjs")
+      ? `from "${spec}"`
+      : `from "${spec}${ext}"`,
+  );
+}
 async function main() {
   console.log("Building imagepressor with Bun...");
   rmSync("dist", { recursive: true, force: true });
@@ -22,7 +30,7 @@ async function main() {
     outdir: "dist",
     format: "cjs",
     naming: "index.cjs",
-    target: "node",
+    target: "browser",
     minify: true,
     sourcemap: "linked",
   });
@@ -40,6 +48,18 @@ async function main() {
     console.error("Declaration generation failed:", code);
     process.exitCode = code;
     return;
+  }
+  for (const file of readdirSync("dist")) {
+    if (!file.endsWith(".d.ts")) continue;
+    const dtsPath = join("dist", file);
+    const content = readFileSync(dtsPath, "utf8");
+    writeFileSync(dtsPath, rewriteRelativeSpecifiers(content, ".js"), "utf8");
+    const dctsPath = join("dist", file.replace(/\.d\.ts$/, ".d.cts"));
+    const dctsContent = rewriteRelativeSpecifiers(content, ".cjs").replace(
+      /\/\/# sourceMappingURL=.*$/m,
+      "",
+    );
+    writeFileSync(dctsPath, dctsContent, "utf8");
   }
   console.log("✓ Successfully built imagepressor!");
 }

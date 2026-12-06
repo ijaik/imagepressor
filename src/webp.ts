@@ -1,3 +1,10 @@
+import {
+  EXIF_PREFIX,
+  hasBytesAt,
+  ICC_PREFIX,
+  parseTiffHeader,
+  toDataView,
+} from "./utils";
 const RIFF_HEADER_SIZE = 12;
 const VP8X_PAYLOAD_SIZE = 10;
 const MAX_RIFF_SIZE = 0xffff_ffff;
@@ -20,20 +27,6 @@ function readFourCC(bytes: Uint8Array, offset: number): string {
     bytes[offset + 3],
   );
 }
-function readU32(bytes: Uint8Array, offset: number): number {
-  return new DataView(
-    bytes.buffer,
-    bytes.byteOffset,
-    bytes.byteLength,
-  ).getUint32(offset, true);
-}
-function writeU32(bytes: Uint8Array, offset: number, value: number): void {
-  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
-    offset,
-    value,
-    true,
-  );
-}
 function readU24(bytes: Uint8Array, offset: number): number {
   return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
 }
@@ -43,20 +36,24 @@ function writeU24(bytes: Uint8Array, offset: number, value: number): void {
   bytes[offset + 2] = (value >>> 16) & 0xff;
 }
 export function parseChunks(bytes: Uint8Array): WebPChunk[] {
-  if (bytes.length < RIFF_HEADER_SIZE)
+  if (bytes.length < RIFF_HEADER_SIZE) {
     throw new Error("Invalid WebP: file is too small");
-  if (readFourCC(bytes, 0) !== "RIFF" || readFourCC(bytes, 8) !== "WEBP")
+  }
+  if (readFourCC(bytes, 0) !== "RIFF" || readFourCC(bytes, 8) !== "WEBP") {
     throw new Error("Invalid WebP: missing RIFF/WEBP header");
-  const riffSize = readU32(bytes, 4);
+  }
+  const view = toDataView(bytes);
+  const riffSize = view.getUint32(4, true);
   // Allow ±1 byte difference for trailing padding variations across browsers
-  if (Math.abs(riffSize + 8 - bytes.length) > 1 && riffSize + 8 > bytes.length)
+  if (Math.abs(riffSize + 8 - bytes.length) > 1 && riffSize + 8 > bytes.length) {
     throw new Error("Invalid WebP: RIFF size mismatch");
+  }
   const chunks: WebPChunk[] = [];
   let offset = RIFF_HEADER_SIZE;
   while (offset < bytes.length) {
     if (offset + 8 > bytes.length) break;
     const fourCC = readFourCC(bytes, offset);
-    const chunkSize = readU32(bytes, offset + 4);
+    const chunkSize = view.getUint32(offset + 4, true);
     const dataStart = offset + 8;
     const dataEnd = dataStart + chunkSize;
     const paddedEnd = dataEnd + (chunkSize & 1);
@@ -116,18 +113,20 @@ export function createVP8X(
   icc: boolean,
   fallbackWidth?: number,
   fallbackHeight?: number,
+  fallbackAlpha = false,
 ): WebPChunk {
   const dimensions = getImageDimensions(chunks);
   const width = dimensions?.width ?? fallbackWidth ?? 1;
   const height = dimensions?.height ?? fallbackHeight ?? 1;
-  const alpha = dimensions?.alpha ?? false;
+  const alpha = dimensions?.alpha ?? fallbackAlpha;
   let flags = 0;
   if (exif) flags |= EXIF_FLAG;
   if (icc || chunks.some((c) => c.fourCC === "ICCP")) flags |= ICCP_FLAG;
   if (alpha || chunks.some((c) => c.fourCC === "ALPH")) flags |= ALPHA_FLAG;
   if (chunks.some((c) => c.fourCC === "XMP ")) flags |= XMP_FLAG;
-  if (chunks.some((c) => c.fourCC === "ANIM" || c.fourCC === "ANMF"))
+  if (chunks.some((c) => c.fourCC === "ANIM" || c.fourCC === "ANMF")) {
     flags |= ANIMATION_FLAG;
+  }
   const data = new Uint8Array(VP8X_PAYLOAD_SIZE);
   data[0] = flags;
   writeU24(data, 4, Math.max(0, width - 1));
@@ -137,20 +136,6 @@ export function createVP8X(
     data,
   };
 }
-const EXIF_PREFIX = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00];
-const ICC_PREFIX = [
-  0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00,
-];
-function hasBytes(
-  data: Uint8Array,
-  offset: number,
-  prefix: readonly number[],
-): boolean {
-  if (data.length < offset + prefix.length) return false;
-  for (let i = 0; i < prefix.length; i++)
-    if (data[offset + i] !== prefix[i]) return false;
-  return true;
-}
 /**
  * Strips JPEG APP1 markers and "Exif\0\0" identifiers, ensuring the EXIF payload
  * begins directly with a valid TIFF header (II or MM) as required by the WebP specification.
@@ -159,17 +144,13 @@ export function normalizeExif(exif: Uint8Array): Uint8Array {
   if (exif.length === 0) throw new Error("EXIF data cannot be empty");
   let data = exif;
   // If passed a full JPEG APP1 segment (0xFFE1 + 2 bytes length)
-  if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe1)
+  if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe1) {
     data = data.subarray(4);
-  const result = hasBytes(data, 0, EXIF_PREFIX) ? data.subarray(6) : data;
-  if (result.length < 8) throw new Error("Invalid EXIF TIFF header");
-  const littleEndian = result[0] === 0x49 && result[1] === 0x49;
-  const bigEndian = result[0] === 0x4d && result[1] === 0x4d;
-  if (!littleEndian && !bigEndian) throw new Error("Invalid EXIF byte order");
-  const magic = littleEndian
-    ? result[2] | (result[3] << 8)
-    : (result[2] << 8) | result[3];
-  if (magic !== 42) throw new Error("Invalid EXIF TIFF magic");
+  }
+  const result = hasBytesAt(data, 0, EXIF_PREFIX) ? data.subarray(6) : data;
+  if (!parseTiffHeader(toDataView(result), 0, false)) {
+    throw new Error("Invalid EXIF TIFF header");
+  }
   return result;
 }
 /**
@@ -178,27 +159,32 @@ export function normalizeExif(exif: Uint8Array): Uint8Array {
 export function normalizeIcc(icc: Uint8Array): Uint8Array {
   let data = icc;
   // JPEG APP2 segment: marker (2) + length (2)
-  if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe2)
+  if (data.length >= 4 && data[0] === 0xff && data[1] === 0xe2) {
     data = data.subarray(4);
+  }
   // 'ICC_PROFILE\0' (12 bytes) + seq (1) + count (1) = 14 bytes
-  if (data.length >= 14 && hasBytes(data, 0, ICC_PREFIX))
+  if (data.length >= 14 && hasBytesAt(data, 0, ICC_PREFIX)) {
     return data.subarray(14);
+  }
   return data;
 }
 export function serializeChunks(chunks: WebPChunk[]): Uint8Array {
   let totalSize = RIFF_HEADER_SIZE;
-  for (const chunk of chunks)
+  for (const chunk of chunks) {
     totalSize += 8 + chunk.data.length + (chunk.data.length & 1);
-  if (totalSize - 8 > MAX_RIFF_SIZE)
+  }
+  if (totalSize - 8 > MAX_RIFF_SIZE) {
     throw new Error("WebP file exceeds RIFF size limit");
+  }
   const output = new Uint8Array(totalSize);
+  const view = toDataView(output);
   output.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
-  writeU32(output, 4, totalSize - 8);
+  view.setUint32(4, totalSize - 8, true);
   output.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
   let offset = RIFF_HEADER_SIZE;
   for (const chunk of chunks) {
     for (let i = 0; i < 4; i++) output[offset + i] = chunk.fourCC.charCodeAt(i);
-    writeU32(output, offset + 4, chunk.data.length);
+    view.setUint32(offset + 4, chunk.data.length, true);
     output.set(chunk.data, offset + 8);
     offset += 8 + chunk.data.length;
     if (chunk.data.length & 1) {
@@ -218,11 +204,14 @@ export function insertWebPExif(
   fallbackWidth?: number,
   fallbackHeight?: number,
 ): Uint8Array {
-  if (!(webp instanceof Uint8Array))
+  if (!(webp instanceof Uint8Array)) {
     throw new TypeError("webp must be a Uint8Array");
+  }
   const exifData = rawExif ? normalizeExif(rawExif) : undefined;
   const iccData = rawIcc ? normalizeIcc(rawIcc) : undefined;
   const chunks = parseChunks(webp);
+  // Read dimensions and alpha before stripping any existing VP8X (e.g. animated WebP).
+  const sourceDims = getImageDimensions(chunks);
   const existingExif = chunks.find((c) => c.fourCC === "EXIF");
   const existingIcc = chunks.find((c) => c.fourCC === "ICCP");
   const exifChunk = exifData
@@ -244,8 +233,9 @@ export function insertWebPExif(
     ordered,
     Boolean(exifChunk),
     Boolean(iccChunk),
-    fallbackWidth,
-    fallbackHeight,
+    sourceDims?.width ?? fallbackWidth,
+    sourceDims?.height ?? fallbackHeight,
+    sourceDims?.alpha ?? false,
   );
   return serializeChunks([vp8x, ...ordered]);
 }
@@ -266,16 +256,17 @@ export async function spliceWebpMetadata(
       seg.length >= 14 &&
       seg[0] === 0xff &&
       seg[1] === 0xe1 &&
-      hasBytes(seg, 4, EXIF_PREFIX)
-    )
+      hasBytesAt(seg, 4, EXIF_PREFIX)
+    ) {
       rawExif = seg;
-    else if (
+    } else if (
       seg.length >= 18 &&
       seg[0] === 0xff &&
       seg[1] === 0xe2 &&
-      hasBytes(seg, 4, ICC_PREFIX)
-    )
+      hasBytesAt(seg, 4, ICC_PREFIX)
+    ) {
       iccChunks.push(seg);
+    }
   }
   let rawIcc: Uint8Array | undefined;
   if (iccChunks.length === 1) rawIcc = iccChunks[0];

@@ -14,11 +14,12 @@
 ## Highlights
 
 - **Off-Main-Thread Processing:** Compresses and resizes images inside a dedicated Web Worker via `createImageBitmap` and `OffscreenCanvas`. The UI remains smooth and responsive at 60 fps, even during 4K or 30MB+ camera photo uploads.
-- **100% CSP-Safe & Offline-Ready:** Uses a self-contained inline Web Worker without external CDN scripts (`blob:` worker), complying with strict Content Security Policies.
-- **Bi-Directional EXIF & Display P3 Preservation (JPEG & WebP):**
+- **CSP-Aware Inline Worker:** Uses a self-contained inline `blob:` Web Worker with no external CDN scripts (requires `worker-src blob:` or `child-src blob:` under strict CSP), automatically falling back to main-thread execution if workers are blocked.
+- **Bi-Directional EXIF & ICC Color Profile Preservation (JPEG & WebP):**
   - **JPEG:** Non-destructively preserves and re-injects raw APP1 (EXIF) and APP2 (ICC profile) segments.
   - **WebP:** Built-in pure TypeScript WebP RIFF muxer upgrades simple VP8 bitstreams into extended `VP8X` containers with dedicated `EXIF` and `ICCP` chunks (no WASM, no Node APIs).
-  - Preserves camera make/model, focal length, ISO, shutter speed, and capture timestamps without washed-out colors on iPhones, MacBooks, and modern wide-gamut monitors.
+  - Requests a wide-gamut `display-p3` 2D canvas when the source image carries a Display P3 ICC profile, and avoids re-attaching mismatched wide-gamut ICC profiles onto sRGB-clamped canvas pixels so colors stay faithful on wide-gamut monitors.
+  - Preserves camera make/model, focal length, ISO, shutter speed, and capture timestamps without washed-out or oversaturated colors on iPhones, MacBooks, and wide-gamut displays.
 - **Non-Destructive Orientation Normalization:** Normalizes EXIF orientation tags in place to `1` (Standard), preventing double-rotation issues in external viewers.
 - **Zero-Memory Chunk-Hopping Inspector:** `getImageMetadata()` reads RIFF headers and hops past multi-megabyte image pixel frames directly to the metadata chunks, keeping memory footprint minimal.
 - **Smart Anti-Expansion Guards & Strict Mode:**
@@ -163,7 +164,7 @@ console.log(metadata.orientation); // 1
 | `mimeType`         | `"image/jpeg" \| "image/webp"`              | input type           | Target output format (`"image/jpeg"`, `"image/webp"`). Defaults to input MIME type (WebP/PNG $\rightarrow$ WebP, JPEG $\rightarrow$ JPEG).                                                                                             |
 | `preserveMetadata` | `boolean`                                   | `true`               | When `true`, extracts and re-injects camera EXIF and the embedded ICC color profile for both JPEG and WebP outputs. Best-effort: corrupt metadata never fails a compression.                                                           |
 | `strict`           | `boolean`                                   | `true` (same format) | When `true`, returns the original image if compression output turns out larger than the original image without dimension downscaling. Ignored when `maxSizeMB` is set: the smallest attempt is returned so the requested ceiling wins. |
-| `useWebWorker`     | `boolean`                                   | `true`               | Runs off the main thread in an inline Web Worker. Automatically falls back to main-thread processing if workers or `OffscreenCanvas` are unavailable.                                                                                  |
+| `useWebWorker`     | `boolean`                                   | `true`               | Runs off the main thread in an inline `blob:` Web Worker (requires `worker-src blob:` under strict CSP). Automatically falls back to main-thread processing if workers or `OffscreenCanvas` are blocked or unavailable.                                                                                  |
 | `signal`           | `AbortSignal`                               | `undefined`          | An `AbortSignal` to cancel compression immediately and clean up worker memory.                                                                                                                                                         |
 | `onProgress`       | `(progress: number, stage: string) => void` | `undefined`          | Callback receiving `(percent: number, stage: string)`.                                                                                                                                                                                 |
 
@@ -180,16 +181,20 @@ console.log(metadata.orientation); // 1
 | `spliceWebpMetadata(blob, segments, w, h)`         | Muxes binary metadata segments into an extended WebP container.                            |
 | `insertWebPExif(webpBytes, rawExif, rawIcc, w, h)` | Low-level pure TypeScript WebP RIFF muxer that upgrades simple VP8 WebP to extended VP8X.  |
 | `normalizeExifOrientation(segment)`                | Normalizes EXIF orientation tag in-place to `1` (Standard).                                |
+| `detectInputMime(fileOrBlob, fileName)`            | Infers `"image/jpeg"`, `"image/webp"`, or `"image/png"` from MIME type or filename.        |
+| `compressWithWorker(...)` / `compressWithMainThread(...)` | Low-level single-pass encoding helpers.                                             |
+
+> Deprecated aliases `getJpegMetadata` and `JpegMetadata` remain exported for backwards compatibility; prefer `getImageMetadata` and `ImageMetadata`.
 
 ---
 
 ## Browser Support
 
-`imagepressor` is tested across all modern web browsers:
+`imagepressor` targets Baseline 2023+ Web APIs (`OffscreenCanvas`, `createImageBitmap`, `AbortSignal.throwIfAborted()`, `Array.prototype.toSorted()`):
 
-- **Chrome / Edge / Chromium:** 69+ (full Web Worker + `OffscreenCanvas` support)
-- **Firefox:** 105+
-- **Safari / iOS Safari:** 16.4+ (transparently falls back to main-thread canvas on older iOS Safari)
+- **Chrome / Edge / Chromium:** 112+ (full Web Worker + `OffscreenCanvas` + `display-p3` canvas support)
+- **Firefox:** 115+
+- **Safari / iOS Safari:** 16.4+ (Note: WebKit decodes WebP, but `canvas.toBlob` / `OffscreenCanvas.convertToBlob` requests for `"image/webp"` currently fall back to `"image/png"` in Safari. `imagepressor` inspects the actual output format, skips invalid WebP muxing, and returns original WebP/PNG inputs when fallback output would expand file size.)
 - **Node.js / SSR:** Safely passes through input files without crashing during server-side rendering.
 
 ---

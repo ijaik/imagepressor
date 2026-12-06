@@ -4,7 +4,7 @@ export const Panel: React.FC<
     children: React.ReactNode;
     className?: string;
   } & React.HTMLAttributes<HTMLDivElement>
-> = ({ children, className, ...rest }) => (
+> = ({ children, className = "", ...rest }) => (
   <div
     className={`rounded-panel border border-line bg-ink-2 ${className}`}
     {...rest}
@@ -17,7 +17,7 @@ export const Label: React.FC<{
   children: React.ReactNode;
   className?: string;
   tone?: "dim" | "signal";
-}> = ({ children, className, tone = "dim" }) => (
+}> = ({ children, className = "", tone = "dim" }) => (
   <span
     className={`font-mono text-[10px] uppercase tracking-[0.18em] ${tone === "signal" ? "text-signal" : "text-dim"} ${className}`}
   >
@@ -43,7 +43,7 @@ export const Field: React.FC<{
   meta?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-}> = ({ label, meta, children, className }) => (
+}> = ({ label, meta, children, className = "" }) => (
   <div
     className={`border-b border-line px-4 py-4 last:border-b-0 ${className}`}
   >
@@ -71,7 +71,7 @@ export const Button: React.FC<
     variant?: ButtonVariant;
     className?: string;
   } & React.ButtonHTMLAttributes<HTMLButtonElement>
-> = ({ variant = "secondary", className, type = "button", ...rest }) => (
+> = ({ variant = "secondary", className = "", type = "button", ...rest }) => (
   <button
     type={type}
     className={`inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-control border px-3 font-mono text-[10px] uppercase tracking-[0.14em] transition-colors duration-150 cursor-pointer disabled:pointer-events-none disabled:opacity-40 ${BUTTON_VARIANTS[variant]} ${className}`}
@@ -93,7 +93,7 @@ export function Segmented<T extends string | number | undefined>({
   options,
   onChange,
   tone = "inverse",
-  className,
+  className = "",
 }: {
   label: string;
   value: T;
@@ -185,23 +185,21 @@ export const Readout: React.FC<{
   icon?: React.ReactNode;
 }> = ({ label, value, note, tone = "paper", icon }) => (
   <div className="min-w-0 px-4 py-3">
-    <div className="flex items-center gap-1.5">
+    <dt className="flex items-center gap-1.5">
       {icon ? (
         <span aria-hidden="true" className="text-dim">
           {icon}
         </span>
       ) : null}
       <Label className="truncate">{label}</Label>
-    </div>
-    <div
+    </dt>
+    <dd
       className={`mt-1.5 truncate font-mono text-[15px] tabular-nums tracking-tight ${READOUT_TONES[tone]}`}
     >
       {value}
-    </div>
+    </dd>
     {note ? (
-      <div className="mt-0.5 truncate font-mono text-[10px] text-dim">
-        {note}
-      </div>
+      <dd className="mt-0.5 truncate font-mono text-[10px] text-dim">{note}</dd>
     ) : null}
   </div>
 );
@@ -216,7 +214,7 @@ export const Note: React.FC<
     children: React.ReactNode;
     tone?: keyof typeof NOTE_TONES;
   } & React.HTMLAttributes<HTMLDivElement>
-> = ({ children, tone = "neutral", className, ...rest }) => (
+> = ({ children, tone = "neutral", className = "", ...rest }) => (
   <div
     className={`border-l-2 px-3 py-2 text-[11px] leading-relaxed ${NOTE_TONES[tone]} ${className}`}
     {...rest}

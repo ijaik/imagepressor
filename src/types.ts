@@ -38,4 +38,3 @@ export interface ImageMetadata {
   dateTime?: string;
   colorSpace: string;
 }
-export type JpegMetadata = ImageMetadata;

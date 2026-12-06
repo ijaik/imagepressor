@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { RotateCcw, Shield, Sparkles, Zap } from "lucide-react";
-import type { CompressOptions, ExifTagInfo } from "../types";
+import type { CompressOptions, ImageMetadata } from "../types";
 import {
   Button,
   Field,
@@ -52,7 +52,7 @@ interface OptionsPanelProps {
   options: CompressOptions;
   autoCompress: boolean;
   isCompressing: boolean;
-  originalExif?: ExifTagInfo | null;
+  originalExif?: ImageMetadata | null;
   originalMimeType?: string;
   onOptionsChange: (newOptions: CompressOptions) => void;
   onAutoCompressChange: (enabled: boolean) => void;
@@ -121,7 +121,7 @@ export default function OptionsPanel({
       >
         <div className="grid grid-cols-2 gap-2">
           {FORMATS.map((format) => {
-            const selected = (options.mimeType || "image/jpeg") === format.mime;
+            const selected = (options.mimeType || "image/webp") === format.mime;
             return (
               <button
                 key={format.mime}

@@ -6,24 +6,24 @@ import { Button, Label, Segmented } from "./Primitives";
 const PRESETS: DemoPreset[] = [
   {
     key: "landscape",
-    label: "4K Landscape",
-    sublabel: "3840 × 2160 · high detail",
+    label: "Landscape",
+    sublabel: "2341 × 1756 · EXIF + ICC",
     url: `${import.meta.env.BASE_URL}samples/sample-landscape.webp`,
-    mimeType: "image/jpeg",
-    badge: "JPEG",
+    mimeType: "image/webp",
+    badge: "WEBP",
   },
   {
     key: "portrait",
     label: "Portrait",
-    sublabel: "Display P3 · camera EXIF",
+    sublabel: "4330 × 5773 · camera EXIF",
     url: `${import.meta.env.BASE_URL}samples/sample-portrait.webp`,
-    mimeType: "image/jpeg",
-    badge: "P3",
+    mimeType: "image/webp",
+    badge: "EXIF",
   },
   {
     key: "logo",
     label: "Tech Logo",
-    sublabel: "Alpha channel · VP8L",
+    sublabel: "512 × 512 · alpha PNG",
     url: `${import.meta.env.BASE_URL}samples/sample-logo.png`,
     mimeType: "image/webp",
     badge: "ALPHA",
@@ -56,8 +56,9 @@ export default function Dropzone({
     if (
       file.type.startsWith("image/") ||
       /\.(jpe?g|png|webp|avif)$/i.test(file.name)
-    )
+    ) {
       onSelectFile(file);
+    }
   };
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -67,7 +68,7 @@ export default function Dropzone({
   };
   const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) onSelectFile(file);
+    if (file) acceptFile(file);
     e.target.value = "";
   };
   const choosePreset = (key: PresetKey | undefined) => {

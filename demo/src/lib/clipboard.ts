@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { clearTimer } from "./timers";
 /** Write text to the clipboard. Resolves false when the browser refuses. */
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -15,20 +16,14 @@ export async function copyText(text: string): Promise<boolean> {
 export function useCopiedFlag(resetMs = 1800) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearTimer = () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  };
-  useEffect(() => clearTimer, []);
-  const flash = useCallback(() => {
+  useEffect(() => () => clearTimer(timerRef), []);
+  const flash = () => {
     setCopied(true);
-    clearTimer();
+    clearTimer(timerRef);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       setCopied(false);
     }, resetMs);
-  }, [resetMs]);
+  };
   return [copied, flash] as const;
 }
